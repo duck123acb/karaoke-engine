@@ -6,7 +6,17 @@ class PlayerPage(QWidget):
     def __init__(self):
         super().__init__()
 
+        self.current_song = None
+
         layout = QVBoxLayout(self)
 
-        title = QLabel("Karaoke Player")
-        layout.addWidget(title)
+        self.title = QLabel("Karaoke Player")
+        layout.addWidget(self.title)
+
+    def load_song(self, song):
+
+        self.current_song = song
+
+        self.title.setText(
+            f"Karaoke Player - {song['name']}"
+        )

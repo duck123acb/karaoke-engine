@@ -1,18 +1,51 @@
-import os
-
 from PySide6.QtWidgets import (
     QWidget,
+    QHBoxLayout,
     QVBoxLayout,
     QLabel,
     QPushButton,
-    QListWidget,
-    QFileDialog,
+    QFileDialog
 )
 
-from PySide6.QtCore import Qt
+import os
 
+from PySide6.QtCore import Signal
+
+
+class SongEntry(QWidget):
+
+    edit_requested = Signal(object)
+    play_requested = Signal(object)
+
+    def __init__(self, song):
+        super().__init__()
+
+        self.song = song
+
+        layout = QHBoxLayout(self)
+
+        title = QLabel(song["name"])
+
+        edit_button = QPushButton("Edit Lyrics")
+        play_button = QPushButton("Open Player")
+
+        edit_button.clicked.connect(
+            lambda: self.edit_requested.emit(self.song)
+        )
+
+        play_button.clicked.connect(
+            lambda: self.play_requested.emit(self.song)
+        )
+
+        layout.addWidget(title)
+        layout.addStretch()
+        layout.addWidget(edit_button)
+        layout.addWidget(play_button)
 
 class LibraryPage(QWidget):
+
+    edit_requested = Signal(object)
+    play_requested = Signal(object)
 
     def __init__(self):
         super().__init__()
@@ -25,26 +58,13 @@ class LibraryPage(QWidget):
 
         layout = QVBoxLayout(self)
 
-        # Title
-        title_label = QLabel("My Songs")
-        title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title_label.setStyleSheet("""
-            font-size: 28px;
-            font-weight: bold;
-            padding: 15px;
-        """)
-
-        layout.addWidget(title_label)
-
-        # Import button
         import_button = QPushButton("Import Song")
         import_button.clicked.connect(self.import_song)
 
         layout.addWidget(import_button)
 
-        # Song list
-        self.song_list = QListWidget()
-        layout.addWidget(self.song_list)
+        self.song_layout = QVBoxLayout()
+        layout.addLayout(self.song_layout)
 
     def import_song(self):
 
@@ -58,8 +78,16 @@ class LibraryPage(QWidget):
         if not filepath:
             return
 
-        self.songs.append(filepath)
+        song = {
+            "name": os.path.basename(filepath),
+            "path": filepath
+        }
 
-        filename = os.path.basename(filepath)
+        self.songs.append(song)
 
-        self.song_list.addItem(filename)
+        entry = SongEntry(song)
+
+        entry.edit_requested.connect(self.edit_requested.emit)
+        entry.play_requested.connect(self.play_requested.emit)
+
+        self.song_layout.addWidget(entry)
