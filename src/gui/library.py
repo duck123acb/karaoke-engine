@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Signal, Qt
 
 from core.song_manager import SongManager
 
@@ -40,6 +40,9 @@ class SongEntry(QWidget):
         edit_button = QPushButton("Edit Lyrics")
         play_button = QPushButton("Open Player")
         delete_button = QPushButton("Remove")
+
+        for button in (edit_button, play_button, delete_button):
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         edit_button.clicked.connect(
             lambda: self.edit_requested.emit(self.song)
@@ -88,7 +91,12 @@ class LibraryPage(QWidget):
 
         layout = QVBoxLayout(self)
 
+        title = QLabel("Karaoke Engine")
+        title.setStyleSheet("font-size: 24px; font-weight: bold;")
+        layout.addWidget(title)
+
         import_button = QPushButton("Import Song")
+        import_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         import_button.clicked.connect(self.import_song)
 
         layout.addWidget(import_button)

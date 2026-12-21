@@ -1,0 +1,2 @@
+One thing to keep in mind for later: if the karaoke player or lyrics editor is ever open on a song that gets deleted, they'll be holding a stale dict — the pages will need to handle a missing folder gracefully (e.g., load_song checks Path(song["path"]).exists()). Worth addressing when we build those pages out.
+

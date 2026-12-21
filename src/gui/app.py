@@ -9,7 +9,6 @@ from gui.library import LibraryPage
 from gui.lyrics_editor import LyricsEditorPage
 from gui.player import PlayerPage
 
-#TODO: Make a way to return home
 
 class KaraokeApp(QMainWindow):
 
@@ -20,6 +19,8 @@ class KaraokeApp(QMainWindow):
         self.setMinimumSize(1000, 650)
 
         self.setup_ui()
+
+        self.pages.setCurrentWidget(self.library_page)
 
     def setup_ui(self):
 
@@ -43,6 +44,15 @@ class KaraokeApp(QMainWindow):
         # Connect library actions
         self.library_page.edit_requested.connect(self.open_editor)
         self.library_page.play_requested.connect(self.open_player)
+
+        # Connect back actions
+        self.lyrics_page.back_requested.connect(self.open_library)
+        self.player_page.back_requested.connect(self.open_library)
+
+    def open_library(self):
+
+        self.library_page.refresh()
+        self.pages.setCurrentWidget(self.library_page)
 
     def open_editor(self, song):
 
