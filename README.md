@@ -20,7 +20,7 @@ The application should operate entirely through a graphical interface, without r
 |---|---|
 | Python | Main programming language |
 | PySide6 | Desktop graphical interface |
-| Pygame | Audio playback |
+| miniaudio | Audio playback and decoding |
 | Demucs | Vocal and instrumental separation |
 | FFmpeg | Audio conversion and processing |
 | JSON | Store song metadata and synchronized lyrics |
