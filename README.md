@@ -114,3 +114,12 @@ The player loads the instrumental (or original if none), displays the
 current lyric line with word-level highlighting, and supports play,
 pause, stop, seek, volume, and a lyric-timing offset for instrumental
 drift.
+
+### Lyric timing offset
+
+The player's **Offset** control shifts lyric timing per song:
+**negative = lyrics come sooner, positive = lyrics are pushed back**.
+The value is saved to the song's `song.json` (`lyric_offset`) as soon
+as it's adjusted, so each song keeps its own setting across sessions.
+Note: the offset is written on every spinner change, so dragging it
+rewrites `song.json` repeatedly — harmless since the file is tiny.
