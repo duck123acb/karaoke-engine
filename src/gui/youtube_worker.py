@@ -19,7 +19,9 @@ class YoutubeImportWorker(QThread):
     def run(self):
         try:
             self.progress.emit("Downloading audio…")
-            song = self.song_manager.import_youtube(self.url)
+            song = self.song_manager.import_youtube(
+                self.url, progress_cb=self.progress.emit
+            )
 
             self.progress.emit("Downloaded — transcribing for lyrics…")
             self._generate_lyrics(song)
@@ -69,6 +71,7 @@ class InstrumentalDownloadWorker(QThread):
 
     song_ready = Signal(object)   # updated song dict
     failed = Signal(str)
+    progress = Signal(str)
 
     def __init__(self, url, song, song_manager, parent=None):
         super().__init__(parent)
@@ -81,7 +84,9 @@ class InstrumentalDownloadWorker(QThread):
 
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                mp3_path, _title = download_audio(self.url, tmp)
+                mp3_path, _title = download_audio(
+                    self.url, tmp, progress_cb=self.progress.emit
+                )
                 updated = self.song_manager.set_instrumental_file(
                     self.song["id"], str(mp3_path)
                 )

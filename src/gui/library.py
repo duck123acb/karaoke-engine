@@ -338,6 +338,7 @@ class LibraryPage(QWidget):
         self._inst_worker = InstrumentalDownloadWorker(
             url, song, self.song_manager, self
         )
+        self._inst_worker.progress.connect(self.status_label.setText)
         self._inst_worker.song_ready.connect(self.on_instrumental_ready)
         self._inst_worker.failed.connect(self.on_instrumental_failed)
         self._inst_worker.start()

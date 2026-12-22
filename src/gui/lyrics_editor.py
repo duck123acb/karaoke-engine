@@ -1,5 +1,6 @@
 import copy
 import json
+import time
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -75,6 +76,7 @@ class WordRow(QFrame):
 class LyricsEditorPage(QWidget):
 
     back_requested = Signal()
+    open_player_requested = Signal(object)
 
     def __init__(self):
         super().__init__()
@@ -93,6 +95,11 @@ class LyricsEditorPage(QWidget):
         self.position_timer.setInterval(100)
         self.position_timer.timeout.connect(self.update_position)
 
+        self.busy_timer = QTimer(self)
+        self.busy_timer.setInterval(1000)
+        self._busy_start = 0.0
+        self.busy_timer.timeout.connect(self._update_busy_status)
+
     # -- UI -----------------------------------------------------------
 
     def setup_ui(self):
@@ -106,6 +113,11 @@ class LyricsEditorPage(QWidget):
         back_button.clicked.connect(self.go_back)
         header.addWidget(back_button)
         header.addStretch()
+
+        player_button = QPushButton("Open Player →")
+        player_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        player_button.clicked.connect(self.open_player)
+        header.addWidget(player_button)
 
         layout.addLayout(header)
 
@@ -270,6 +282,11 @@ class LyricsEditorPage(QWidget):
         self.player.stop()
         self.back_requested.emit()
 
+    def open_player(self):
+        self.position_timer.stop()
+        self.player.stop()
+        self.open_player_requested.emit(self.current_song)
+
     # -- line list ----------------------------------------------------
 
     def _line_text(self, line):
@@ -420,17 +437,22 @@ class LyricsEditorPage(QWidget):
             return
 
         self._set_busy(True)
-        self.status_label.setText(
-            "Transcribing audio… (first run downloads the model)"
-        )
+        self._busy_start = time.time()
+        self.status_label.setText("Transcribing audio… 0s")
+        self.busy_timer.start()
 
         self._worker = TranscriptionWorker(str(audio_path), self)
         self._worker.transcript_ready.connect(self.on_transcription_done)
         self._worker.failed.connect(self.on_transcription_failed)
         self._worker.start()
 
+    def _update_busy_status(self):
+        elapsed = int(time.time() - self._busy_start)
+        self.status_label.setText(f"Transcribing audio… {elapsed}s")
+
     def on_transcription_done(self, segments):
 
+        self.busy_timer.stop()
         self._set_busy(False)
 
         if not segments:
@@ -473,6 +495,7 @@ class LyricsEditorPage(QWidget):
 
     def on_transcription_failed(self, message):
 
+        self.busy_timer.stop()
         self._set_busy(False)
         self.status_label.setText("")
         QMessageBox.warning(

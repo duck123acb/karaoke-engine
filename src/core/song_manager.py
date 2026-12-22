@@ -43,6 +43,7 @@ class SongManager:
             "original_audio": audio_name,
             "instrumental_audio": None,
             "has_lyrics": False,
+            "lyric_offset": 0.0,
             "created_at": time.time(),
         }
         self._write_metadata(song_dir, song)
@@ -70,9 +71,10 @@ class SongManager:
         song = json.loads(metadata.read_text())
         return self._with_paths(song)
 
-    def import_youtube(self, url):
+    def import_youtube(self, url, progress_cb=None):
         """Download audio from a YouTube URL into a new song folder.
 
+        `progress_cb` (optional) receives status strings during download.
         Returns the same song dict shape as import_song().
         """
         import tempfile
@@ -80,7 +82,7 @@ class SongManager:
         from core.youtube_importer import download_audio
 
         with tempfile.TemporaryDirectory() as tmp:
-            mp3_path, _title = download_audio(url, tmp)
+            mp3_path, _title = download_audio(url, tmp, progress_cb)
             return self.import_song(str(mp3_path))
 
     def set_instrumental_file(self, song_id, src_path):

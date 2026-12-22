@@ -7,17 +7,15 @@ DONE
 [x] Karaoke player — instrumental playback with word-level lyric highlighting
 [x] Instrumental acquisition — "Find Instrumental on YouTube" (recommended) + Quick Vocal Reduction (ffmpeg, low quality)
 [x] Audio playback engine — miniaudio-based AudioPlayer with working seek/pause/volume (replaced pygame)
+[x] requirements.txt — generated via pip freeze with av==16.1.0 pin preserved
+[x] README update — rewritten: real structure, actual tech stack (miniaudio/whisper/yt-dlp/ffmpeg), accurate workflow
+[x] Better navigation — Editor <-> Player cross-links; audio stops cleanly when switching pages
+[x] Instrumental timing drift — player has "Offset" spinbox (+/-10s) that shifts lyric timing to compensate
+[x] Progress indicators — yt-dlp download % in library status, transcription elapsed-seconds ticker in editor
 
 NOT DONE / PENDING
 ==================
-[ ] Song class refactor — songs are still plain dicts; a dataclass would be cleaner (was bundled with YouTube item)
-[ ] Better navigation — currently everything returns to Library; no direct Editor ↔ Player jumps
-[ ] requirements.txt — deps grew a lot (PySide6, miniaudio, faster-whisper, av==16.1.0 pin!, yt-dlp, imageio-ffmpeg, certifi); venv can't be recreated without it
-[ ] README update — tech table still says Demucs; project structure outdated (home.py removed, new modules added)
 [ ] True ML vocal separation (Demucs/audio-separator) — blocked by hardware: torch/llvmlite/onnx-weekly won't build on this machine; revisit on newer hardware
-[ ] Instrumental timing drift — YouTube karaoke uploads may not match synced lyric timing; consider offset/nudge control in player if it becomes a problem
-[ ] Transcription progress % — currently just "Transcribing…" with no ETA (or just adding progress bars or progress indicators in general would be nice)
-[ ] README refresh
 
 WATCH / KNOWN ISSUES
 ====================

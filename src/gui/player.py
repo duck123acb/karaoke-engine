@@ -9,11 +9,13 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QSlider,
     QMessageBox,
+    QDoubleSpinBox,
 )
 from PySide6.QtCore import Signal, Qt, QTimer
 
 from core.audio_player import AudioPlayer
 from core.lyrics_manager import LyricsManager
+from core.song_manager import SongManager
 
 
 def format_time(seconds):
@@ -31,11 +33,13 @@ STYLE_NEXT_LINE = "font-size: 18px; color: #9ca3af;"
 class PlayerPage(QWidget):
 
     back_requested = Signal()
+    open_editor_requested = Signal(object)
 
     def __init__(self):
         super().__init__()
 
         self.current_song = None
+        self.song_manager = SongManager()
         self.player = AudioPlayer()
         self.lyrics = None
         self._flat_words = []      # [(line_idx, word_idx, word_dict)]
@@ -64,6 +68,11 @@ class PlayerPage(QWidget):
         header.addWidget(back_button)
         header.addStretch()
 
+        editor_button = QPushButton("Edit Lyrics")
+        editor_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        editor_button.clicked.connect(self.open_editor)
+        header.addWidget(editor_button)
+
         layout.addLayout(header)
 
         self.title = QLabel("Karaoke Player")
@@ -89,6 +98,21 @@ class PlayerPage(QWidget):
 
         controls.addWidget(self.play_button)
         controls.addWidget(self.stop_button)
+
+        controls.addWidget(QLabel("Offset"))
+        self.offset_spin = QDoubleSpinBox()
+        self.offset_spin.setRange(-10.0, 10.0)
+        self.offset_spin.setDecimals(2)
+        self.offset_spin.setSingleStep(0.05)
+        self.offset_spin.setSuffix(" s")
+        self.offset_spin.setFixedWidth(90)
+        self.offset_spin.setToolTip(
+            "Shift lyric timing: negative = lyrics come sooner, "
+            "positive = lyrics pushed back"
+        )
+        self.offset_spin.valueChanged.connect(self._on_offset_changed)
+        controls.addWidget(self.offset_spin)
+
         controls.addStretch()
 
         layout.addLayout(controls)
@@ -136,6 +160,11 @@ class PlayerPage(QWidget):
         self._no_lyrics_label = None
         self._was_playing = False
         self.clear_lyrics_display()
+
+        # Restore this song's saved lyric offset without re-saving it
+        self.offset_spin.blockSignals(True)
+        self.offset_spin.setValue(float(song.get("lyric_offset", 0.0)))
+        self.offset_spin.blockSignals(False)
 
         # Prefer instrumental stem; fall back to original audio
         audio_path = self._resolve_audio(song)
@@ -341,7 +370,9 @@ class PlayerPage(QWidget):
         if duration and not self.seek_slider.isSliderDown():
             self.seek_slider.setValue(int(position * 1000))
 
-        self._render_lyrics(position)
+        # Negative offset = lyrics sooner, positive = lyrics later
+        lyric_position = position - self.offset_spin.value()
+        self._render_lyrics(lyric_position)
 
         # Song ended on its own: reset transport state
         if self._was_playing and not (
@@ -351,7 +382,14 @@ class PlayerPage(QWidget):
             self.play_button.setText("Play")
             self.seek_slider.setValue(0)
             self.time_label.setText("0:00")
-            self._render_lyrics(0.0)
+            self._render_lyrics(-self.offset_spin.value())
+
+    def _on_offset_changed(self, value):
+        """Persist the lyric offset to song.json as it's adjusted."""
+        if not self.current_song:
+            return
+        self.current_song["lyric_offset"] = value
+        self.song_manager.save_song(self.current_song)
 
     def on_seek_released(self):
         if not self.current_song:
@@ -369,3 +407,10 @@ class PlayerPage(QWidget):
         self.clear_lyrics_display()
         self._no_lyrics_label = None
         self.back_requested.emit()
+
+    def open_editor(self):
+
+        self.timer.stop()
+        self.player.stop()
+        self._was_playing = False
+        self.open_editor_requested.emit(self.current_song)

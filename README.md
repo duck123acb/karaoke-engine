@@ -2,15 +2,23 @@
 
 ## Project Overview
 
-The application will consist of five main systems:
+A desktop karaoke app: import songs (from disk or YouTube), get an
+instrumental track, auto-generate word-synced lyrics with Whisper,
+edit them, and perform with real-time lyric highlighting.
+
+Five main systems:
 
 1. **Song Library** – Import, organize, and manage songs.
-2. **Vocal Removal** – Separate vocals from instrumentals using Demucs.
-3. **Lyrics Editor** – Manually enter and edit song lyrics.
-4. **Lyric Synchronization** – Assign timestamps to individual words.
-5. **Karaoke Player** – Play instrumental audio while displaying synchronized lyrics.
+2. **Instrumental** – YouTube karaoke-version search or quick ffmpeg
+   vocal reduction (ML separation like Demucs is planned but blocked
+   on older hardware).
+3. **Lyrics Editor** – Edit lyric lines and per-word timestamps.
+4. **Lyric Synchronization** – Auto-generated via Whisper
+   transcription, with manual timestamp editing.
+5. **Karaoke Player** – Play instrumental audio while displaying
+   synchronized lyrics.
 
-The application should operate entirely through a graphical interface, without requiring the user to interact with the terminal during normal use.
+The application operates entirely through a graphical interface.
 
 ---
 
@@ -20,120 +28,89 @@ The application should operate entirely through a graphical interface, without r
 |---|---|
 | Python | Main programming language |
 | PySide6 | Desktop graphical interface |
-| miniaudio | Audio playback and decoding |
-| Demucs | Vocal and instrumental separation |
-| FFmpeg | Audio conversion and processing |
-| JSON | Store song metadata and synchronized lyrics |
+| miniaudio | Audio playback and decoding (replaced pygame — proper seeking) |
+| faster-whisper | Speech-to-text with word-level timestamps (lyrics generation) |
+| yt-dlp | YouTube audio download and search |
+| FFmpeg | Audio conversion, vocal reduction, YouTube audio transcoding |
+| JSON | Song metadata (`song.json`) and synchronized lyrics (`lyrics.json`) |
+
+Run with: `source venv/bin/activate && python src/main.py`
 
 ---
 
 ## Project Structure
 
-The project will eventually follow this structure:
-
 ```text
-karaoke-project/
+karaoke-engine/
 │
-├── main.py
-├── requirements.txt
-├── README.md
-├── .gitignore
-│
-├── gui/
-│   ├── __init__.py
-│   ├── home.py
-│   ├── library.py
-│   ├── lyrics_editor.py
-│   └── player.py
-│
-├── core/
-│   ├── __init__.py
-│   ├── song_manager.py
-│   ├── audio_player.py
-│   ├── lyrics_manager.py
-│   └── vocal_remover.py
+├── src/
+│   ├── main.py                  # entry point
+│   │
+│   ├── gui/
+│   │   ├── app.py               # main window + page navigation
+│   │   ├── library.py           # song list, import, instrumental menu
+│   │   ├── lyrics_editor.py     # line/word/timestamp editor
+│   │   ├── player.py            # karaoke playback + lyric highlight
+│   │   ├── transcription_worker.py   # Whisper in background thread
+│   │   ├── youtube_worker.py    # YouTube import/search/download workers
+│   │   └── vocal_worker.py      # ffmpeg vocal reduction worker
+│   │
+│   └── core/
+│       ├── song_manager.py      # song folders + song.json metadata
+│       ├── audio_player.py      # miniaudio playback (play/pause/seek/volume)
+│       ├── lyrics_manager.py    # lyrics.json load/save/align/transcribe-build
+│       ├── transcriber.py       # faster-whisper word timestamps
+│       ├── youtube_importer.py  # yt-dlp search + download + ffmpeg convert
+│       └── vocal_remover.py     # ffmpeg mid/side vocal reduction
 │
 ├── data/
 │   └── songs/
-│       └── [individual song folders]
+│       └── [song-name]/
+│           ├── song.json            # metadata
+│           ├── original.mp3         # source audio
+│           ├── instrumental.mp3     # karaoke backing (optional)
+│           └── lyrics.json          # synced lyrics (optional)
 │
-└── assets/
-    └── [images, icons, and other resources]
+├── requirements.txt
+├── README.md
+├── TODO.txt
+└── .gitignore
 ```
 
-## How the Finished Application Should Work
+---
 
-The intended user workflow is:
+## How the Application Works
 
 ### Step 1: Import a song
 
-The user opens the song library and selects an audio file from their computer.
+- **Import from Disk** – pick an MP3/WAV; it's copied into
+  `data/songs/<name>/` with a `song.json`.
+- **Import from YouTube** – paste a URL; yt-dlp downloads the best
+  audio, ffmpeg converts it to MP3, and Whisper automatically
+  generates synced lyrics. Songs arrive ready to play.
 
-Supported formats will initially include:
-- MP3
-- WAV
+### Step 2: Get an instrumental
 
-The application copies the selected audio into a dedicated song folder and creates its metadata file.
+Each song has an **Instrumental** menu:
 
-### Step 2: Remove vocals
+- **Find Instrumental on YouTube (Recommended)** – searches for a
+  karaoke/instrumental upload, shows a picker, downloads it as
+  `instrumental.mp3`.
+- **Quick Vocal Reduction** – instant ffmpeg mid/side processing.
+  Low quality on modern mixes, but free and offline.
 
-The user selects the imported song and chooses the vocal removal option.
+The original audio is always preserved.
 
-The application:
-1. Sends the original audio to Demucs.
-2. Separates the audio into individual stems.
-3. Combines the instrumental stems.
-4. Saves the instrumental version.
-5. Updates the song's metadata.
+### Step 3: Edit lyrics
 
-The original audio should remain untouched.
+The lyrics editor shows every line; select a line to edit each word's
+text and timestamp individually. Play/pause controls let you audition
+timing while editing. "Auto Sync" generates lyrics from audio
+(Whisper) or aligns timestamps onto existing lyrics.
 
-### Step 3: Create lyrics
+### Step 4: Play karaoke
 
-The user opens the lyrics editor for the selected song.
-
-They manually enter the lyrics, separating them into individual words.
-
-The application should allow users to:
-- Add and remove words.
-- Edit existing lyrics.
-- Organize words into lines.
-- Save their progress.
-
-### Step 4: Synchronize lyrics
-
-The user plays the original audio and assigns timestamps to individual words.
-
-For example:
-
-| Word | Timestamp |
-|---|---:|
-| Hello | 1.25 s |
-| there | 1.80 s |
-| world | 2.40 s |
-
-The timestamps determine when each word should be highlighted during karaoke playback.
-
-The user should be able to adjust timestamps if they are inaccurate.
-
-Once finished, the synchronized lyrics are saved to `lyrics.json`.
-
-### Step 5: Play karaoke
-
-The user opens the song in the karaoke player.
-
-The application:
-1. Loads the instrumental audio.
-2. Loads the synchronized lyrics.
-3. Starts audio playback.
-4. Tracks the current playback position.
-5. Determines which word should currently be highlighted.
-6. Updates the displayed lyrics as the song progresses.
-
-The player should also support:
-- Play and pause.
-- Restart.
-- Seeking.
-- Adjustable volume.
-- Clear lyric highlighting.
-- Smooth lyric transitions.
+The player loads the instrumental (or original if none), displays the
+current lyric line with word-level highlighting, and supports play,
+pause, stop, seek, volume, and a lyric-timing offset for instrumental
+drift.

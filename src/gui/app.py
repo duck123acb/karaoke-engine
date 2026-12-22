@@ -45,9 +45,11 @@ class KaraokeApp(QMainWindow):
         self.library_page.edit_requested.connect(self.open_editor)
         self.library_page.play_requested.connect(self.open_player)
 
-        # Connect back actions
+        # Connect back + cross-navigation actions
         self.lyrics_page.back_requested.connect(self.open_library)
         self.player_page.back_requested.connect(self.open_library)
+        self.lyrics_page.open_player_requested.connect(self.open_player)
+        self.player_page.open_editor_requested.connect(self.open_editor)
 
     def open_library(self):
 

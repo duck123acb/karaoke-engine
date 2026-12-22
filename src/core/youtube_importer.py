@@ -65,9 +65,12 @@ def search_videos(query, count=5):
     return results
 
 
-def download_audio(url, work_dir):
+def download_audio(url, work_dir, progress_cb=None):
     """Download the best audio stream for a YouTube URL and convert it
     to MP3 inside `work_dir`.
+
+    `progress_cb` (optional) is called with a status string during
+    download, e.g. "Downloading… 42%".
 
     Returns (mp3_path, title).
     """
@@ -78,12 +81,26 @@ def download_audio(url, work_dir):
     if certifi is not None and not os.environ.get("SSL_CERT_FILE"):
         os.environ["SSL_CERT_FILE"] = certifi.where()
 
+    def _hook(d):
+        if progress_cb is None:
+            return
+        if d.get("status") == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate")
+            done = d.get("downloaded_bytes", 0)
+            if total:
+                progress_cb(f"Downloading… {int(done / total * 100)}%")
+            else:
+                progress_cb("Downloading…")
+        elif d.get("status") == "finished":
+            progress_cb("Converting audio…")
+
     ydl_opts = {
         "format": "bestaudio/best",
         "outtmpl": str(work_dir / "%(title)s.%(ext)s"),
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "progress_hooks": [_hook],
     }
 
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
