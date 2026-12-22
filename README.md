@@ -123,3 +123,29 @@ The value is saved to the song's `song.json` (`lyric_offset`) as soon
 as it's adjusted, so each song keeps its own setting across sessions.
 Note: the offset is written on every spinner change, so dragging it
 rewrites `song.json` repeatedly — harmless since the file is tiny.
+
+### Pause countdown
+
+When the next lyric line is ≥2s away, the player shows a large 3-2-1
+countdown during the final 3 seconds so you know when to start
+singing.
+
+---
+
+## Known Limitations (Hardware-Constrained)
+
+This app was built and tuned on older hardware (macOS 12, aging CPU),
+which drives several current fallbacks:
+
+- **No ML vocal separation** — Demucs and audio-separator can't be
+  installed/run on this machine (torch/llvmlite/onnx-weekly won't
+  build). Instrumentals come from YouTube karaoke uploads (timing may
+  drift — use the player's Offset control) or the low-quality ffmpeg
+  mid/side "Quick Vocal Reduction".
+- **Whisper `base` model only** — larger models (small/medium) would
+  improve accuracy on non-English and heavily-instrumented vocals but
+  are too slow on this CPU. Expect occasional misheard words, stray
+  symbols, or inconsistent scripts; fix them in the lyrics editor.
+- **Whole-file audio decoding** — miniaudio decodes each song to PCM
+  in memory (~34MB for a 3-min MP3). Fine for songs; very long mixes
+  would need chunked streaming.
