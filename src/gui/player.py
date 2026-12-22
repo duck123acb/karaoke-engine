@@ -1,4 +1,5 @@
 import bisect
+import math
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -45,6 +46,7 @@ class PlayerPage(QWidget):
         self._flat_words = []      # [(line_idx, word_idx, word_dict)]
         self._word_times = []      # parallel list of times or None
         self._timed_indices = []   # indices into _flat_words that have times
+        self._timed_word_times = []  # times of timed words, sorted
         self._displayed_line = -1  # line_idx currently shown in lyrics_area
         self._was_playing = False
         self._line_labels = {}     # line_idx -> [QLabel, ...]
@@ -84,6 +86,15 @@ class PlayerPage(QWidget):
         self.lyrics_area.setSpacing(12)
         self.lyrics_area.addStretch()
         layout.addLayout(self.lyrics_area, stretch=1)
+
+        # Countdown shown during pauses before the next lyric line
+        self.countdown_label = QLabel("")
+        self.countdown_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.countdown_label.setStyleSheet(
+            "font-size: 72px; font-weight: bold; color: #2563eb;"
+        )
+        self.countdown_label.hide()
+        layout.addWidget(self.countdown_label)
 
         # Transport controls
         controls = QHBoxLayout()
@@ -160,6 +171,7 @@ class PlayerPage(QWidget):
         self._no_lyrics_label = None
         self._was_playing = False
         self.clear_lyrics_display()
+        self.countdown_label.hide()
 
         # Restore this song's saved lyric offset without re-saving it
         self.offset_spin.blockSignals(True)
@@ -206,6 +218,7 @@ class PlayerPage(QWidget):
         self._flat_words = []
         self._word_times = []
         self._timed_indices = []
+        self._timed_word_times = []
 
         if not self.lyrics:
             return
@@ -217,6 +230,7 @@ class PlayerPage(QWidget):
                 self._word_times.append(t)
                 if t is not None:
                     self._timed_indices.append(len(self._flat_words) - 1)
+                    self._timed_word_times.append(t)
 
     # -- lyric display ----------------------------------------------
 
@@ -258,6 +272,44 @@ class PlayerPage(QWidget):
         flat_idx = self._timed_indices[idx]
         line_idx, word_idx, _ = self._flat_words[flat_idx]
         return line_idx, word_idx
+
+    def _prev_timed_time(self, position):
+        """Time of last timed word at/before position, or None."""
+        if not self._timed_word_times:
+            return None
+        idx = bisect.bisect_right(self._timed_word_times, position) - 1
+        return self._timed_word_times[idx] if idx >= 0 else None
+
+    def _next_timed_time(self, position):
+        """Time of next timed word after position, or None."""
+        if not self._timed_word_times:
+            return None
+        idx = bisect.bisect_right(self._timed_word_times, position)
+        return (
+            self._timed_word_times[idx]
+            if idx < len(self._timed_word_times)
+            else None
+        )
+
+    def _update_countdown(self, lyric_position):
+        """Show a 3-2-1 countdown during pauses before the next line."""
+        label = self.countdown_label
+        nxt = self._next_timed_time(lyric_position)
+        if nxt is None:
+            label.hide()
+            return
+
+        prev = self._prev_timed_time(lyric_position)
+        gap = nxt - (prev if prev is not None else 0.0)
+        remaining = nxt - lyric_position
+
+        # Only count down for real pauses (>= 2s between words),
+        # and only during the final 3 seconds before the next word
+        if gap >= 2.0 and 0.0 < remaining <= 3.0:
+            label.setText(str(max(1, math.ceil(remaining))))
+            label.show()
+        else:
+            label.hide()
 
     def _render_lyrics(self, position):
         """Show current line large + next line small; highlight active word."""
@@ -373,6 +425,7 @@ class PlayerPage(QWidget):
         # Negative offset = lyrics sooner, positive = lyrics later
         lyric_position = position - self.offset_spin.value()
         self._render_lyrics(lyric_position)
+        self._update_countdown(lyric_position)
 
         # Song ended on its own: reset transport state
         if self._was_playing and not (
@@ -406,6 +459,7 @@ class PlayerPage(QWidget):
         self._displayed_line = -1
         self.clear_lyrics_display()
         self._no_lyrics_label = None
+        self.countdown_label.hide()
         self.back_requested.emit()
 
     def open_editor(self):
@@ -413,4 +467,5 @@ class PlayerPage(QWidget):
         self.timer.stop()
         self.player.stop()
         self._was_playing = False
+        self.countdown_label.hide()
         self.open_editor_requested.emit(self.current_song)
