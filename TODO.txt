@@ -17,6 +17,7 @@ NOT DONE / PENDING
 [ ] True ML vocal separation (Demucs/audio-separator) — blocked by hardware: torch/llvmlite/onnx-weekly won't build on this machine; revisit on newer hardware
 [ ] Instrumental timing drift — YouTube karaoke uploads may not match synced lyric timing; consider offset/nudge control in player if it becomes a problem
 [ ] Transcription progress % — currently just "Transcribing…" with no ETA (or just adding progress bars or progress indicators in general would be nice)
+[ ] README refresh
 
 WATCH / KNOWN ISSUES
 ====================
