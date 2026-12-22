@@ -8,10 +8,14 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QHBoxLayout,
-    QPlainTextEdit,
+    QLineEdit,
     QMessageBox,
-    QStackedWidget,
-    QSlider,
+    QSplitter,
+    QListWidget,
+    QListWidgetItem,
+    QDoubleSpinBox,
+    QInputDialog,
+    QFrame,
 )
 from PySide6.QtCore import Signal, Qt, QTimer
 
@@ -26,6 +30,48 @@ def format_time(seconds):
     return f"{seconds // 60:02d}:{seconds % 60:02d}"
 
 
+class WordRow(QFrame):
+    """One editable word: text field + timestamp spinbox."""
+
+    changed = Signal()
+
+    def __init__(self, word, parent=None):
+        super().__init__(parent)
+        self.word = word
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(4, 2, 4, 2)
+
+        self.text_edit = QLineEdit(word["text"])
+        self.text_edit.setPlaceholderText("word")
+
+        self.time_spin = QDoubleSpinBox()
+        self.time_spin.setRange(0.0, 3600.0)
+        self.time_spin.setDecimals(2)
+        self.time_spin.setSingleStep(0.1)
+        self.time_spin.setSuffix(" s")
+        self.time_spin.setFixedWidth(110)
+        if word.get("time") is not None:
+            self.time_spin.setValue(word["time"])
+
+        layout.addWidget(self.text_edit, stretch=1)
+        layout.addWidget(self.time_spin)
+
+        self.text_edit.editingFinished.connect(self._apply)
+        self.time_spin.valueChanged.connect(self._apply_time)
+
+    def _apply(self):
+        self.word["text"] = self.text_edit.text()
+        self.changed.emit()
+
+    def _apply_time(self, value):
+        # Only mark as timed once the user actually touches the field
+        if not self.time_spin.hasFocus() and self.word.get("time") is None:
+            return
+        self.word["time"] = round(value, 3)
+        self.changed.emit()
+
+
 class LyricsEditorPage(QWidget):
 
     back_requested = Signal()
@@ -38,16 +84,16 @@ class LyricsEditorPage(QWidget):
         self.song_manager = SongManager()
 
         self.player = AudioPlayer()
-        self._sync_words = []   # flat list of word dicts, in order
-        self._sync_index = 0
-        self._was_playing = False
         self._worker = None
+        self._word_rows = []
 
         self.setup_ui()
 
-        self.sync_timer = QTimer(self)
-        self.sync_timer.setInterval(50)
-        self.sync_timer.timeout.connect(self.update_sync_position)
+        self.position_timer = QTimer(self)
+        self.position_timer.setInterval(100)
+        self.position_timer.timeout.connect(self.update_position)
+
+    # -- UI -----------------------------------------------------------
 
     def setup_ui(self):
 
@@ -63,43 +109,96 @@ class LyricsEditorPage(QWidget):
 
         layout.addLayout(header)
 
-        self.views = QStackedWidget()
-        layout.addWidget(self.views)
-
-        self.views.addWidget(self._build_edit_view())
-        self.views.addWidget(self._build_sync_view())
-
-    # -- edit view --------------------------------------------------
-
-    def _build_edit_view(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-
         self.title = QLabel("Lyrics Editor")
         layout.addWidget(self.title)
 
-        hint = QLabel(
-            "Enter one lyric line per row. Words are split automatically."
-        )
-        hint.setStyleSheet("color: gray;")
-        layout.addWidget(hint)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        self.text_edit = QPlainTextEdit()
-        self.text_edit.setPlaceholderText(
-            "Type or paste your lyrics here..."
-        )
-        layout.addWidget(self.text_edit)
+        # --- left: line list ---
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
 
+        self.line_list = QListWidget()
+        self.line_list.currentRowChanged.connect(self.on_line_selected)
+        left_layout.addWidget(self.line_list)
+
+        line_buttons = QHBoxLayout()
+
+        self.add_button = QPushButton("Add Line")
+        self.add_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.add_button.clicked.connect(self.add_line)
+
+        self.delete_button = QPushButton("Delete")
+        self.delete_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.delete_button.clicked.connect(self.delete_line)
+
+        self.up_button = QPushButton("↑")
+        self.up_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.up_button.clicked.connect(lambda: self.move_line(-1))
+
+        self.down_button = QPushButton("↓")
+        self.down_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.down_button.clicked.connect(lambda: self.move_line(1))
+
+        for b in (self.add_button, self.delete_button,
+                  self.up_button, self.down_button):
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        line_buttons.addWidget(self.add_button)
+        line_buttons.addWidget(self.delete_button)
+        line_buttons.addWidget(self.up_button)
+        line_buttons.addWidget(self.down_button)
+
+        left_layout.addLayout(line_buttons)
+        splitter.addWidget(left)
+
+        # --- right: word/timestamp editor ---
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+
+        # Audition transport
+        transport = QHBoxLayout()
+
+        self.play_button = QPushButton("Play")
+        self.play_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.play_button.clicked.connect(self.toggle_playback)
+        self.play_button.setEnabled(False)
+
+        self.stop_button = QPushButton("Stop")
+        self.stop_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.stop_button.clicked.connect(self.player.stop)
+        self.stop_button.setEnabled(False)
+
+        self.position_label = QLabel("0:00")
+
+        transport.addWidget(self.play_button)
+        transport.addWidget(self.stop_button)
+        transport.addStretch()
+        transport.addWidget(self.position_label)
+        right_layout.addLayout(transport)
+
+        # Word rows
+        self.words_container = QWidget()
+        self.words_layout = QVBoxLayout(self.words_container)
+        self.words_layout.setContentsMargins(0, 0, 0, 0)
+        self.words_layout.setSpacing(2)
+        self.words_layout.addStretch()
+        right_layout.addWidget(self.words_container, stretch=1)
+
+        splitter.addWidget(right)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 2)
+
+        layout.addWidget(splitter, stretch=1)
+
+        # Bottom controls
         controls = QHBoxLayout()
 
         self.save_button = QPushButton("Save Lyrics")
         self.save_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.save_button.clicked.connect(self.save_lyrics)
-
-        self.sync_button = QPushButton("Sync Mode")
-        self.sync_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.sync_button.clicked.connect(self.enter_sync_mode)
-        self.sync_button.setEnabled(False)
+        self.save_button.clicked.connect(lambda: self.save_lyrics(False))
+        self.save_button.setEnabled(False)
 
         self.auto_sync_button = QPushButton("Auto Sync")
         self.auto_sync_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -114,93 +213,11 @@ class LyricsEditorPage(QWidget):
         self.status_label.setStyleSheet("color: gray;")
 
         controls.addWidget(self.save_button)
-        controls.addWidget(self.sync_button)
         controls.addWidget(self.auto_sync_button)
         controls.addStretch()
         controls.addWidget(self.status_label)
 
         layout.addLayout(controls)
-        return page
-
-    # -- sync view --------------------------------------------------
-
-    def _build_sync_view(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-
-        transport = QHBoxLayout()
-
-        self.sync_play_button = QPushButton("Play")
-        self.sync_play_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.sync_play_button.clicked.connect(self.toggle_sync_playback)
-
-        self.sync_stop_button = QPushButton("Stop")
-        self.sync_stop_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.sync_stop_button.clicked.connect(self.player.stop)
-
-        self.sync_position_label = QLabel("0:00")
-
-        transport.addWidget(self.sync_play_button)
-        transport.addWidget(self.sync_stop_button)
-        transport.addStretch()
-        transport.addWidget(self.sync_position_label)
-
-        layout.addLayout(transport)
-
-        seek_row = QHBoxLayout()
-
-        self.sync_time_label = QLabel("0:00")
-        self.sync_duration_label = QLabel("0:00")
-
-        self.sync_seek_slider = QSlider(Qt.Orientation.Horizontal)
-        self.sync_seek_slider.setRange(0, 0)
-        self.sync_seek_slider.sliderReleased.connect(self.on_sync_seek)
-
-        seek_row.addWidget(self.sync_time_label)
-        seek_row.addWidget(self.sync_seek_slider)
-        seek_row.addWidget(self.sync_duration_label)
-
-        layout.addLayout(seek_row)
-
-        # Current lyric line with per-word highlighting
-        self.sync_line_container = QHBoxLayout()
-        self.sync_line_container.setSpacing(8)
-        layout.addLayout(self.sync_line_container)
-
-        layout.addStretch()
-
-        word_controls = QHBoxLayout()
-
-        self.prev_button = QPushButton("← Prev Word")
-        self.prev_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.prev_button.clicked.connect(lambda: self.move_word(-1))
-
-        self.mark_button = QPushButton("Mark Time  [Space]")
-        self.mark_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.mark_button.setShortcut(Qt.Key.Key_Space)
-        self.mark_button.clicked.connect(self.mark_word)
-
-        self.next_button = QPushButton("Next Word →")
-        self.next_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.next_button.clicked.connect(lambda: self.move_word(1))
-
-        self.done_button = QPushButton("Done & Save")
-        self.done_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.done_button.clicked.connect(self.exit_sync_mode)
-
-        word_controls.addWidget(self.prev_button)
-        word_controls.addWidget(self.mark_button)
-        word_controls.addWidget(self.next_button)
-        word_controls.addStretch()
-        word_controls.addWidget(self.done_button)
-
-        layout.addLayout(word_controls)
-
-        self.sync_progress_label = QLabel("")
-        self.sync_progress_label.setStyleSheet("color: gray;")
-        layout.addWidget(self.sync_progress_label)
-
-        return page
 
     # -- song loading -----------------------------------------------
 
@@ -211,12 +228,14 @@ class LyricsEditorPage(QWidget):
 
         self.title.setText(f"Lyrics Editor - {song['name']}")
         self.status_label.setText("")
-        self.text_edit.clear()
-        self.save_button.setEnabled(True)
-        self.sync_button.setEnabled(False)
-        self.auto_sync_button.setEnabled(True)
-        self.views.setCurrentIndex(0)
-        self.go_back_reset()
+        self.line_list.clear()
+        self._clear_word_rows()
+        self.save_button.setEnabled(False)
+        self.auto_sync_button.setEnabled(False)
+        self.play_button.setEnabled(False)
+        self.stop_button.setEnabled(False)
+        self.player.stop()
+        self.position_timer.stop()
 
         audio_path = Path(song["path"])
         if not audio_path.exists():
@@ -225,53 +244,152 @@ class LyricsEditorPage(QWidget):
                 "Missing Audio",
                 f"Audio file not found:\n{audio_path}",
             )
-            self.save_button.setEnabled(False)
             return
 
+        self.player.load(audio_path)
+        self.player.set_volume(0.8)
         self.current_lyrics = LyricsManager.load(song)
-        self.text_edit.setPlainText(LyricsManager.to_text(self.current_lyrics))
+        self._refresh_line_list()
 
-        if self.current_lyrics.get("lines"):
-            self.status_label.setText("Loaded existing lyrics")
-            self.sync_button.setEnabled(True)
+        has_lines = bool(self.current_lyrics.get("lines"))
+        self.save_button.setEnabled(True)
         self.auto_sync_button.setEnabled(True)
+        self.play_button.setEnabled(True)
+        self.stop_button.setEnabled(True)
 
-    def go_back_reset(self):
-        self.sync_timer.stop()
-        self.player.stop()
-        self._was_playing = False
-        self._sync_words = []
-        self._sync_index = 0
+        if has_lines:
+            self.line_list.setCurrentRow(0)
+            self.status_label.setText("Loaded existing lyrics")
+        else:
+            self.status_label.setText(
+                "No lyrics yet — use Auto Sync or Add Line"
+            )
 
     def go_back(self):
-        self.go_back_reset()
+        self.position_timer.stop()
+        self.player.stop()
         self.back_requested.emit()
 
-    # -- edit view actions ------------------------------------------
+    # -- line list ----------------------------------------------------
+
+    def _line_text(self, line):
+        return " ".join(w.get("text", "") for w in line.get("words", []))
+
+    def _refresh_line_list(self, select_row=0):
+        self.line_list.blockSignals(True)
+        self.line_list.clear()
+        for line in self.current_lyrics.get("lines", []):
+            text = self._line_text(line)
+            item = QListWidgetItem(text if text else "(empty line)")
+            self.line_list.addItem(item)
+        self.line_list.blockSignals(False)
+        if self.line_list.count():
+            self.line_list.setCurrentRow(
+                min(select_row, self.line_list.count() - 1)
+            )
+        else:
+            self._clear_word_rows()
+
+    def _selected_line_index(self):
+        return self.line_list.currentRow()
+
+    def _selected_line(self):
+        idx = self._selected_line_index()
+        if idx < 0:
+            return None
+        return self.current_lyrics["lines"][idx]
+
+    def on_line_selected(self, row):
+        self._clear_word_rows()
+        line = self._selected_line()
+        if line is None:
+            return
+        for word in line.get("words", []):
+            row_widget = WordRow(word, self.words_container)
+            row_widget.changed.connect(self._on_word_changed)
+            self.words_layout.insertWidget(
+                self.words_layout.count() - 1, row_widget
+            )
+            self._word_rows.append(row_widget)
+
+    def _clear_word_rows(self):
+        for row in self._word_rows:
+            row.setParent(None)
+            row.deleteLater()
+        self._word_rows = []
+
+    def _on_word_changed(self):
+        # Update the list item's display text
+        idx = self._selected_line_index()
+        if 0 <= idx < self.line_list.count():
+            line = self.current_lyrics["lines"][idx]
+            text = self._line_text(line)
+            item = self.line_list.item(idx)
+            block = self.line_list.blockSignals(True)
+            item.setText(text if text else "(empty line)")
+            self.line_list.blockSignals(block)
+
+    # -- line operations ----------------------------------------------
+
+    def add_line(self):
+        text, ok = QInputDialog.getText(
+            self, "Add Line", "Lyrics for this line:"
+        )
+        if not ok:
+            return
+        words = [
+            {"text": w, "time": None} for w in text.split() if w
+        ]
+        if not words:
+            return
+        self.current_lyrics["lines"].append({"words": words})
+        self._refresh_line_list(len(self.current_lyrics["lines"]) - 1)
+
+    def delete_line(self):
+        idx = self._selected_line_index()
+        if idx < 0:
+            return
+        del self.current_lyrics["lines"][idx]
+        self._refresh_line_list(max(0, idx - 1))
+
+    def move_line(self, delta):
+        idx = self._selected_line_index()
+        lines = self.current_lyrics["lines"]
+        new_idx = idx + delta
+        if idx < 0 or not (0 <= new_idx < len(lines)):
+            return
+        lines[idx], lines[new_idx] = lines[new_idx], lines[idx]
+        self._refresh_line_list(new_idx)
+
+    # -- save ---------------------------------------------------------
 
     def save_lyrics(self, quiet=False):
 
         if not self.current_song:
-            return
-
-        text = self.text_edit.toPlainText()
-        lyrics = LyricsManager.from_text(text, previous=self.current_lyrics)
+            return False
 
         try:
-            LyricsManager.save(self.current_song, lyrics)
+            LyricsManager.save(self.current_song, self.current_lyrics)
         except OSError as e:
             QMessageBox.warning(self, "Save Failed", str(e))
             return False
 
-        self.current_lyrics = lyrics
         self._mark_has_lyrics()
 
         if not quiet:
             word_count = sum(
-                len(line["words"]) for line in lyrics["lines"]
+                len(line["words"])
+                for line in self.current_lyrics.get("lines", [])
+            )
+            timed = sum(
+                1
+                for line in self.current_lyrics.get("lines", [])
+                for w in line["words"]
+                if w.get("time") is not None
             )
             self.status_label.setText(
-                f"Saved {len(lyrics['lines'])} lines, {word_count} words"
+                f"Saved {len(self.current_lyrics['lines'])} lines, "
+                f"{word_count} words ({timed} timed)"
             )
         return True
 
@@ -324,14 +442,10 @@ class LyricsEditorPage(QWidget):
         )
 
         if has_lyrics:
-            # Align transcript timestamps onto the user's own lyrics
-            heard_words = [
-                w for seg in segments for w in seg["words"]
-            ]
+            heard_words = [w for seg in segments for w in seg["words"]]
             lyrics = copy.deepcopy(self.current_lyrics)
             LyricsManager.align_times(lyrics, heard_words)
         else:
-            # No lyrics yet — generate them directly from the transcript
             lyrics = LyricsManager.from_transcript(segments)
 
         try:
@@ -341,22 +455,20 @@ class LyricsEditorPage(QWidget):
             return
 
         self.current_lyrics = lyrics
-        self.text_edit.setPlainText(LyricsManager.to_text(lyrics))
-        self.sync_button.setEnabled(True)
+        self._refresh_line_list(0)
         self._mark_has_lyrics()
 
         word_count = sum(
             len(line["words"]) for line in lyrics["lines"]
         )
-        line_count = len(lyrics["lines"])
         if has_lyrics:
             self.status_label.setText(
-                f"Auto-synced {word_count} words — review in Sync Mode"
+                f"Auto-synced {word_count} words — review timestamps"
             )
         else:
             self.status_label.setText(
-                f"Generated {line_count} lines, {word_count} words "
-                "from audio"
+                f"Generated {len(lyrics['lines'])} lines, "
+                f"{word_count} words from audio"
             )
 
     def on_transcription_failed(self, message):
@@ -372,177 +484,39 @@ class LyricsEditorPage(QWidget):
     def _set_busy(self, busy):
         for button in (
             self.save_button,
-            self.sync_button,
             self.auto_sync_button,
+            self.add_button,
+            self.delete_button,
         ):
             button.setEnabled(not busy)
-        self.text_edit.setEnabled(not busy)
 
-    # -- sync mode ---------------------------------------------------
+    # -- audition playback ----------------------------------------------
 
-    def enter_sync_mode(self):
+    def toggle_playback(self):
 
-        if not self.current_song or not self.current_lyrics:
+        if not self.current_song:
             return
-        if not self.current_lyrics.get("lines"):
-            return
-
-        audio_path = Path(self.current_song["path"])
-        if not audio_path.exists():
-            QMessageBox.warning(
-                self,
-                "Missing Audio",
-                f"Audio file not found:\n{audio_path}",
-            )
-            return
-
-        # Flatten words across all lines, keeping references to the
-        # dicts inside current_lyrics so edits write through.
-        self._sync_words = [
-            word
-            for line in self.current_lyrics["lines"]
-            for word in line["words"]
-        ]
-        if not self._sync_words:
-            return
-
-        # Resume at the first word that has no timestamp yet
-        self._sync_index = next(
-            (i for i, w in enumerate(self._sync_words) if w.get("time") is None),
-            len(self._sync_words) - 1,
-        )
-
-        self.player.load(audio_path)
-        self.player.set_volume(0.8)
-
-        duration = self.player.duration
-        if duration:
-            self.sync_seek_slider.setRange(0, int(duration * 1000))
-            self.sync_duration_label.setText(format_time(duration))
-
-        self.sync_play_button.setText("Play")
-        self._was_playing = False
-        self.render_sync_line()
-        self.update_sync_position()
-
-        self.views.setCurrentIndex(1)
-        self.sync_timer.start()
-
-    def exit_sync_mode(self):
-
-        self.sync_timer.stop()
-        self.player.stop()
-        self._was_playing = False
-
-        # Save lyrics (with timestamps) directly from the structure —
-        # the text edit may be stale relative to timed words.
-        try:
-            LyricsManager.save(self.current_song, self.current_lyrics)
-        except OSError as e:
-            QMessageBox.warning(self, "Save Failed", str(e))
-
-        timed = sum(1 for w in self._sync_words if w.get("time") is not None)
-        self.status_label.setText(
-            f"Sync saved — {timed}/{len(self._sync_words)} words timed"
-        )
-        self.views.setCurrentIndex(0)
-
-    def toggle_sync_playback(self):
 
         if self.player.is_playing:
             self.player.pause()
-            self.sync_play_button.setText("Resume")
+            self.play_button.setText("Resume")
+            self.position_timer.stop()
         elif self.player.is_paused:
             self.player.resume()
-            self.sync_play_button.setText("Pause")
+            self.play_button.setText("Pause")
+            self.position_timer.start()
         else:
             self.player.play()
-            self.sync_play_button.setText("Pause")
+            self.play_button.setText("Pause")
+            self.position_timer.start()
 
-        self._was_playing = self.player.is_playing
+    def update_position(self):
 
-    def update_sync_position(self):
-
-        position = self.player.position
-        self.sync_position_label.setText(format_time(position))
-        self.sync_time_label.setText(format_time(position))
-
-        if not self.sync_seek_slider.isSliderDown():
-            self.sync_seek_slider.setValue(int(position * 1000))
-
-        # Natural end of track -> reset transport
-        if self._was_playing and not (
-            self.player.is_playing or self.player.is_paused
-        ):
-            self._was_playing = False
-            self.sync_play_button.setText("Play")
-
-    def on_sync_seek(self):
-        if self.player.is_playing or self.player.is_paused:
-            self.player.seek(self.sync_seek_slider.value() / 1000.0)
-
-    def mark_word(self):
-
-        if not self._sync_words:
-            return
-
-        word = self._sync_words[self._sync_index]
-        word["time"] = round(self.player.position, 3)
-
-        if self._sync_index < len(self._sync_words) - 1:
-            self._sync_index += 1
-        self.render_sync_line()
-
-    def move_word(self, delta):
-
-        new_index = self._sync_index + delta
-        if 0 <= new_index < len(self._sync_words):
-            self._sync_index = new_index
-            self.render_sync_line()
-
-    def render_sync_line(self):
-        """Rebuild the word chips for the line containing current word."""
-
-        # Clear existing chips
-        while self.sync_line_container.count():
-            item = self.sync_line_container.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-
-        if not self._sync_words:
-            return
-
-        # Locate which line the current word belongs to
-        flat = 0
-        current_line = None
-        current_word_pos = 0
-        for line in self.current_lyrics["lines"]:
-            words = line["words"]
-            if flat <= self._sync_index < flat + len(words):
-                current_line = words
-                current_word_pos = self._sync_index - flat
-                break
-            flat += len(words)
-
-        if current_line is None:
-            return
-
-        timed_count = sum(
-            1 for w in self._sync_words if w.get("time") is not None
-        )
-        self.sync_progress_label.setText(
-            f"Word {self._sync_index + 1}/{len(self._sync_words)}  •  "
-            f"{timed_count} timed"
+        self.position_label.setText(
+            format_time(self.player.position)
         )
 
-        for i, word in enumerate(current_line):
-            label = QLabel(word["text"])
-            if i == current_word_pos:
-                label.setStyleSheet(
-                    "font-size: 20px; font-weight: bold; color: #2563eb;"
-                )
-            elif word.get("time") is not None:
-                label.setStyleSheet("font-size: 20px; color: #16a34a;")
-            else:
-                label.setStyleSheet("font-size: 20px; color: #9ca3af;")
-            self.sync_line_container.addWidget(label)
+        if not (self.player.is_playing or self.player.is_paused):
+            self.position_timer.stop()
+            self.play_button.setText("Play")
+            self.position_label.setText(format_time(self.player.position))
