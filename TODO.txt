@@ -2,3 +2,4 @@ One thing to keep in mind for later: if the karaoke player or lyrics editor is e
 
 miniaudio crashed once on startup with "illegal hardware instruction" after pygame was uninstalled (worked on retry). If it recurs, investigate — possibly a miniaudio/macOS backend issue.
 
+Switch to inputing youtube links instead of local files, and possibly creating a Song class that stores data along with our current implementation.
