@@ -70,6 +70,19 @@ class SongManager:
         song = json.loads(metadata.read_text())
         return self._with_paths(song)
 
+    def import_youtube(self, url):
+        """Download audio from a YouTube URL into a new song folder.
+
+        Returns the same song dict shape as import_song().
+        """
+        import tempfile
+
+        from core.youtube_importer import download_audio
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mp3_path, _title = download_audio(url, tmp)
+            return self.import_song(str(mp3_path))
+
     def delete_song(self, song_id):
         """Permanently delete a song folder and all its contents."""
         song_dir = self.data_dir / song_id

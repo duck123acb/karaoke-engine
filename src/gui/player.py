@@ -1,3 +1,4 @@
+import bisect
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -12,11 +13,19 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Signal, Qt, QTimer
 
 from core.audio_player import AudioPlayer
+from core.lyrics_manager import LyricsManager
 
 
 def format_time(seconds):
     seconds = int(seconds)
     return f"{seconds // 60:02d}:{seconds % 60:02d}"
+
+
+# Word chip styles by state
+STYLE_CURRENT = "font-size: 28px; font-weight: bold; color: #2563eb;"
+STYLE_SUNG = "font-size: 28px; color: #e5e7eb;"
+STYLE_UPCOMING = "font-size: 28px; color: #6b7280;"
+STYLE_NEXT_LINE = "font-size: 18px; color: #9ca3af;"
 
 
 class PlayerPage(QWidget):
@@ -28,13 +37,19 @@ class PlayerPage(QWidget):
 
         self.current_song = None
         self.player = AudioPlayer()
+        self.lyrics = None
+        self._flat_words = []      # [(line_idx, word_idx, word_dict)]
+        self._word_times = []      # parallel list of times or None
+        self._timed_indices = []   # indices into _flat_words that have times
+        self._displayed_line = -1  # line_idx currently shown in lyrics_area
         self._was_playing = False
+        self._line_labels = {}     # line_idx -> [QLabel, ...]
+        self._no_lyrics_label = None
 
         self.setup_ui()
 
-        # Poll playback position ~10x per second for UI updates
         self.timer = QTimer(self)
-        self.timer.setInterval(100)
+        self.timer.setInterval(50)
         self.timer.timeout.connect(self.update_progress)
 
     def setup_ui(self):
@@ -52,7 +67,14 @@ class PlayerPage(QWidget):
         layout.addLayout(header)
 
         self.title = QLabel("Karaoke Player")
+        self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.title)
+
+        # Lyric display area
+        self.lyrics_area = QVBoxLayout()
+        self.lyrics_area.setSpacing(12)
+        self.lyrics_area.addStretch()
+        layout.addLayout(self.lyrics_area, stretch=1)
 
         # Transport controls
         controls = QHBoxLayout()
@@ -102,36 +124,192 @@ class PlayerPage(QWidget):
         volume_row.addWidget(self.volume_slider)
 
         layout.addLayout(volume_row)
-        layout.addStretch()
+
+    # -- song loading -----------------------------------------------
 
     def load_song(self, song):
 
         self.current_song = song
-
         self.title.setText(f"Karaoke Player - {song['name']}")
+        self._displayed_line = -1
+        self._line_labels = {}
+        self._no_lyrics_label = None
+        self._was_playing = False
+        self.clear_lyrics_display()
 
-        audio_path = Path(song["path"])
-        if not audio_path.exists():
+        # Prefer instrumental stem; fall back to original audio
+        audio_path = self._resolve_audio(song)
+        if audio_path is None or not audio_path.exists():
             QMessageBox.warning(
                 self,
                 "Missing Audio",
-                f"Audio file not found:\n{audio_path}",
+                f"Audio file not found for '{song['name']}'.",
             )
             self.play_button.setEnabled(False)
             return
 
         self.player.load(audio_path)
-        self.seek_slider.setEnabled(True)
-        self.play_button.setText("Play")
-        self._was_playing = False
+        self.player.set_volume(self.volume_slider.value() / 100.0)
 
         duration = self.player.duration
         if duration:
             self.seek_slider.setRange(0, int(duration * 1000))
             self.duration_label.setText(format_time(duration))
 
+        self.lyrics = LyricsManager.load(song)
+        self._build_word_index()
+        self._render_lyrics(0.0)
+
         self.play_button.setEnabled(True)
+        self.play_button.setText("Play")
         self.timer.start()
+
+    def _resolve_audio(self, song):
+        folder = Path(song["folder"])
+        if song.get("instrumental_audio"):
+            return folder / song["instrumental_audio"]
+        if song.get("original_audio"):
+            return folder / song["original_audio"]
+        return Path(song["path"])
+
+    def _build_word_index(self):
+        """Flatten words and collect timed positions for bisect."""
+        self._flat_words = []
+        self._word_times = []
+        self._timed_indices = []
+
+        if not self.lyrics:
+            return
+
+        for line_idx, line in enumerate(self.lyrics.get("lines", [])):
+            for word_idx, word in enumerate(line.get("words", [])):
+                self._flat_words.append((line_idx, word_idx, word))
+                t = word.get("time")
+                self._word_times.append(t)
+                if t is not None:
+                    self._timed_indices.append(len(self._flat_words) - 1)
+
+    # -- lyric display ----------------------------------------------
+
+    def clear_lyrics_display(self):
+        while self.lyrics_area.count():
+            item = self.lyrics_area.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+        self.lyrics_area.addStretch()
+
+    def _line_for_position(self, position):
+        """Return index of lyric line active at `position`.
+
+        Uses the last timed word at or before the position.
+        """
+        if not self._timed_indices:
+            return 0
+        times = [
+            self._flat_words[i][2].get("time")
+            for i in self._timed_indices
+        ]
+        idx = bisect.bisect_right(times, position) - 1
+        if idx < 0:
+            return 0
+        return self._flat_words[self._timed_indices[idx]][0]
+
+    def _active_word_for_position(self, position):
+        """Return (line_idx, word_idx) of the word being sung, or None."""
+        if not self._timed_indices:
+            return None
+        times = [
+            self._flat_words[i][2].get("time")
+            for i in self._timed_indices
+        ]
+        idx = bisect.bisect_right(times, position) - 1
+        if idx < 0:
+            return None
+        flat_idx = self._timed_indices[idx]
+        line_idx, word_idx, _ = self._flat_words[flat_idx]
+        return line_idx, word_idx
+
+    def _render_lyrics(self, position):
+        """Show current line large + next line small; highlight active word."""
+
+        if not self.lyrics or not self.lyrics.get("lines"):
+            if self._no_lyrics_label is None:
+                label = QLabel("No lyrics for this song")
+                label.setStyleSheet("color: gray; font-size: 18px;")
+                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.lyrics_area.insertWidget(0, label)
+                self._no_lyrics_label = label
+            return
+
+        current_line_idx = self._line_for_position(position)
+        active = self._active_word_for_position(position)
+
+        # Rebuild display only when the line changes
+        if current_line_idx != self._displayed_line:
+            self._rebuild_lyric_lines(current_line_idx)
+            self._displayed_line = current_line_idx
+
+        self._style_active_line(current_line_idx, active)
+
+    def _rebuild_lyric_lines(self, current_line_idx):
+        """Recreate word chips for current + next line."""
+
+        # Remove old lyric widgets (keep the stretch at the end)
+        while self.lyrics_area.count() > 1:
+            item = self.lyrics_area.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        self._line_labels = {}
+
+        lines = self.lyrics["lines"]
+        for offset, style in ((0, None), (1, STYLE_NEXT_LINE)):
+            line_idx = current_line_idx + offset
+            if line_idx >= len(lines):
+                break
+            line = lines[line_idx]
+
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            row.addStretch()
+
+            labels = []
+            for word in line.get("words", []):
+                label = QLabel(word["text"])
+                label.setStyleSheet(style or STYLE_UPCOMING)
+                labels.append(label)
+                row.addWidget(label)
+
+            row.addStretch()
+            container = QWidget()
+            container.setLayout(row)
+            self.lyrics_area.insertWidget(
+                self.lyrics_area.count() - 1, container
+            )
+            self._line_labels[line_idx] = labels
+
+    def _style_active_line(self, current_line_idx, active):
+        """Update word chip styles for the current line."""
+
+        labels = self._line_labels.get(current_line_idx)
+        if not labels:
+            return
+
+        active_word_idx = active[1] if active and active[0] == current_line_idx else -1
+
+        # Find position of each word within its line for sung/current state
+        for word_idx, label in enumerate(labels):
+            if word_idx == active_word_idx:
+                label.setStyleSheet(STYLE_CURRENT)
+            elif active_word_idx >= 0 and word_idx < active_word_idx:
+                label.setStyleSheet(STYLE_SUNG)
+            elif active_word_idx < 0:
+                # Before first timed word: all upcoming
+                label.setStyleSheet(STYLE_UPCOMING)
+            else:
+                label.setStyleSheet(STYLE_UPCOMING)
+
+    # -- transport ----------------------------------------------------
 
     def toggle_playback(self):
 
@@ -163,6 +341,8 @@ class PlayerPage(QWidget):
         if duration and not self.seek_slider.isSliderDown():
             self.seek_slider.setValue(int(position * 1000))
 
+        self._render_lyrics(position)
+
         # Song ended on its own: reset transport state
         if self._was_playing and not (
             self.player.is_playing or self.player.is_paused
@@ -171,6 +351,7 @@ class PlayerPage(QWidget):
             self.play_button.setText("Play")
             self.seek_slider.setValue(0)
             self.time_label.setText("0:00")
+            self._render_lyrics(0.0)
 
     def on_seek_released(self):
         if not self.current_song:
@@ -184,4 +365,7 @@ class PlayerPage(QWidget):
         self.timer.stop()
         self.player.stop()
         self._was_playing = False
+        self._displayed_line = -1
+        self.clear_lyrics_display()
+        self._no_lyrics_label = None
         self.back_requested.emit()

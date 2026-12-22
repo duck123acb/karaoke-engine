@@ -6,11 +6,13 @@ from PySide6.QtWidgets import (
     QPushButton,
     QFileDialog,
     QMessageBox,
+    QInputDialog,
 )
 
 from PySide6.QtCore import Signal, Qt
 
 from core.song_manager import SongManager
+from gui.youtube_worker import YoutubeImportWorker
 
 
 class SongEntry(QWidget):
@@ -83,6 +85,7 @@ class LibraryPage(QWidget):
 
         self.song_manager = SongManager()
         self.songs = []
+        self._worker = None
 
         self.setup_ui()
         self.refresh()
@@ -95,11 +98,25 @@ class LibraryPage(QWidget):
         title.setStyleSheet("font-size: 24px; font-weight: bold;")
         layout.addWidget(title)
 
-        import_button = QPushButton("Import Song")
-        import_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        import_button.clicked.connect(self.import_song)
+        buttons_row = QHBoxLayout()
 
-        layout.addWidget(import_button)
+        self.import_button = QPushButton("Import Song")
+        self.import_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.import_button.clicked.connect(self.import_song)
+
+        self.youtube_button = QPushButton("Import from YouTube")
+        self.youtube_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.youtube_button.clicked.connect(self.import_youtube)
+
+        buttons_row.addWidget(self.import_button)
+        buttons_row.addWidget(self.youtube_button)
+        buttons_row.addStretch()
+
+        layout.addLayout(buttons_row)
+
+        self.status_label = QLabel("")
+        self.status_label.setStyleSheet("color: gray;")
+        layout.addWidget(self.status_label)
 
         self.song_layout = QVBoxLayout()
         layout.addLayout(self.song_layout)
@@ -143,6 +160,47 @@ class LibraryPage(QWidget):
             return
 
         self.refresh()
+
+    def import_youtube(self):
+
+        url, ok = QInputDialog.getText(
+            self,
+            "Import from YouTube",
+            "YouTube URL:",
+        )
+
+        if not ok or not url.strip():
+            return
+
+        self.status_label.setText("Downloading audio…")
+        self._set_import_buttons_enabled(False)
+
+        self._worker = YoutubeImportWorker(
+            url.strip(), self.song_manager, self
+        )
+        self._worker.song_ready.connect(self.on_youtube_imported)
+        self._worker.failed.connect(self.on_youtube_failed)
+        self._worker.start()
+
+    def on_youtube_imported(self, song):
+
+        self._set_import_buttons_enabled(True)
+        self.status_label.setText("")
+        self.refresh()
+
+    def on_youtube_failed(self, message):
+
+        self._set_import_buttons_enabled(True)
+        self.status_label.setText("")
+        QMessageBox.warning(
+            self,
+            "YouTube Import Failed",
+            f"Could not import audio:\n{message}",
+        )
+
+    def _set_import_buttons_enabled(self, enabled):
+        self.import_button.setEnabled(enabled)
+        self.youtube_button.setEnabled(enabled)
 
     def delete_song(self, song):
 
