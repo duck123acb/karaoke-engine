@@ -83,6 +83,18 @@ class SongManager:
             mp3_path, _title = download_audio(url, tmp)
             return self.import_song(str(mp3_path))
 
+    def set_instrumental_file(self, song_id, src_path):
+        """Copy an audio file into the song folder as instrumental.mp3
+        and record it in the song's metadata. Returns updated song dict."""
+        song = self.get_song(song_id)
+        if song is None:
+            return None
+        dest = Path(song["folder"]) / "instrumental.mp3"
+        shutil.copy2(src_path, dest)
+        song["instrumental_audio"] = "instrumental.mp3"
+        self.save_song(song)
+        return song
+
     def delete_song(self, song_id):
         """Permanently delete a song folder and all its contents."""
         song_dir = self.data_dir / song_id
