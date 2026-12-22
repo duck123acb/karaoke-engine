@@ -106,7 +106,8 @@ class LyricsEditorPage(QWidget):
         self.auto_sync_button.clicked.connect(self.start_auto_sync)
         self.auto_sync_button.setEnabled(False)
         self.auto_sync_button.setToolTip(
-            "Transcribe the audio and auto-assign word timestamps"
+            "Generate lyrics from audio, or auto-assign timestamps "
+            "to existing lyrics"
         )
 
         self.status_label = QLabel("")
@@ -213,7 +214,7 @@ class LyricsEditorPage(QWidget):
         self.text_edit.clear()
         self.save_button.setEnabled(True)
         self.sync_button.setEnabled(False)
-        self.auto_sync_button.setEnabled(False)
+        self.auto_sync_button.setEnabled(True)
         self.views.setCurrentIndex(0)
         self.go_back_reset()
 
@@ -233,7 +234,7 @@ class LyricsEditorPage(QWidget):
         if self.current_lyrics.get("lines"):
             self.status_label.setText("Loaded existing lyrics")
             self.sync_button.setEnabled(True)
-            self.auto_sync_button.setEnabled(True)
+        self.auto_sync_button.setEnabled(True)
 
     def go_back_reset(self):
         self.sync_timer.stop()
@@ -288,14 +289,7 @@ class LyricsEditorPage(QWidget):
 
     def start_auto_sync(self):
 
-        if not self.current_song or not self.current_lyrics:
-            return
-        if not self.current_lyrics.get("lines"):
-            QMessageBox.information(
-                self,
-                "No Lyrics",
-                "Enter and save your lyrics before auto-syncing.",
-            )
+        if not self.current_song:
             return
 
         audio_path = Path(self.current_song["path"])
@@ -313,22 +307,32 @@ class LyricsEditorPage(QWidget):
         )
 
         self._worker = TranscriptionWorker(str(audio_path), self)
-        self._worker.words_ready.connect(self.on_transcription_done)
+        self._worker.transcript_ready.connect(self.on_transcription_done)
         self._worker.failed.connect(self.on_transcription_failed)
         self._worker.start()
 
-    def on_transcription_done(self, heard_words):
+    def on_transcription_done(self, segments):
 
         self._set_busy(False)
 
-        if not heard_words:
+        if not segments:
             self.status_label.setText("Transcription returned no words")
             return
 
-        # Work on a copy of the in-memory lyrics so a bad alignment
-        # can't corrupt the saved file
-        lyrics = copy.deepcopy(self.current_lyrics)
-        LyricsManager.align_times(lyrics, heard_words)
+        has_lyrics = bool(
+            self.current_lyrics and self.current_lyrics.get("lines")
+        )
+
+        if has_lyrics:
+            # Align transcript timestamps onto the user's own lyrics
+            heard_words = [
+                w for seg in segments for w in seg["words"]
+            ]
+            lyrics = copy.deepcopy(self.current_lyrics)
+            LyricsManager.align_times(lyrics, heard_words)
+        else:
+            # No lyrics yet — generate them directly from the transcript
+            lyrics = LyricsManager.from_transcript(segments)
 
         try:
             LyricsManager.save(self.current_song, lyrics)
@@ -337,17 +341,23 @@ class LyricsEditorPage(QWidget):
             return
 
         self.current_lyrics = lyrics
-        timed = sum(
-            1
-            for line in lyrics["lines"]
-            for w in line["words"]
-            if w.get("time") is not None
+        self.text_edit.setPlainText(LyricsManager.to_text(lyrics))
+        self.sync_button.setEnabled(True)
+        self._mark_has_lyrics()
+
+        word_count = sum(
+            len(line["words"]) for line in lyrics["lines"]
         )
-        total = sum(len(line["words"]) for line in lyrics["lines"])
-        self.status_label.setText(
-            f"Auto-synced {timed}/{total} words "
-            f"({len(heard_words)} words heard) — review in Sync Mode"
-        )
+        line_count = len(lyrics["lines"])
+        if has_lyrics:
+            self.status_label.setText(
+                f"Auto-synced {word_count} words — review in Sync Mode"
+            )
+        else:
+            self.status_label.setText(
+                f"Generated {line_count} lines, {word_count} words "
+                "from audio"
+            )
 
     def on_transcription_failed(self, message):
 

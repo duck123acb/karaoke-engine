@@ -1,12 +1,12 @@
 from PySide6.QtCore import QThread, Signal
 
-from core.transcriber import transcribe_words
+from core.transcriber import transcribe_segments
 
 
 class TranscriptionWorker(QThread):
     """Runs Whisper transcription off the GUI thread."""
 
-    words_ready = Signal(object)   # list of {"text", "start"}
+    transcript_ready = Signal(object)   # list of segments
     failed = Signal(str)
 
     def __init__(self, audio_path, parent=None):
@@ -15,7 +15,7 @@ class TranscriptionWorker(QThread):
 
     def run(self):
         try:
-            words = transcribe_words(self.audio_path)
-            self.words_ready.emit(words)
+            segments = transcribe_segments(self.audio_path)
+            self.transcript_ready.emit(segments)
         except Exception as e:
             self.failed.emit(str(e))

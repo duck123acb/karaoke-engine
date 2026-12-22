@@ -100,7 +100,7 @@ class LibraryPage(QWidget):
 
         buttons_row = QHBoxLayout()
 
-        self.import_button = QPushButton("Import Song")
+        self.import_button = QPushButton("Import from Disk")
         self.import_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.import_button.clicked.connect(self.import_song)
 
@@ -145,7 +145,7 @@ class LibraryPage(QWidget):
 
         filepath, _ = QFileDialog.getOpenFileName(
             self,
-            "Import Song",
+            "Import from Disk",
             "",
             "Audio Files (*.mp3 *.wav)"
         )
@@ -178,6 +178,7 @@ class LibraryPage(QWidget):
         self._worker = YoutubeImportWorker(
             url.strip(), self.song_manager, self
         )
+        self._worker.progress.connect(self.status_label.setText)
         self._worker.song_ready.connect(self.on_youtube_imported)
         self._worker.failed.connect(self.on_youtube_failed)
         self._worker.start()

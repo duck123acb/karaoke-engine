@@ -150,6 +150,24 @@ class LyricsManager:
         return lyrics
 
     @staticmethod
+    def from_transcript(segments):
+        """Build a lyrics dict directly from transcription segments.
+
+        Each segment becomes a lyric line; word timestamps come from
+        the transcription. Used for auto-generated lyrics (e.g.
+        YouTube imports).
+        """
+        lines = []
+        for segment in segments:
+            words = [
+                {"text": w["text"], "time": w["start"]}
+                for w in segment.get("words", [])
+            ]
+            if words:
+                lines.append({"words": words})
+        return {"lines": lines}
+
+    @staticmethod
     def _normalize(text):
         """Lowercase and strip punctuation for fuzzy matching."""
         return re.sub(r"[^\w\s']", "", text.lower()).strip()
