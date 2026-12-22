@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QInputDialog,
     QFrame,
+    QToolButton,
+    QMenu,
 )
 from PySide6.QtCore import Signal, Qt, QTimer
 
@@ -212,14 +214,33 @@ class LyricsEditorPage(QWidget):
         self.save_button.clicked.connect(lambda: self.save_lyrics(False))
         self.save_button.setEnabled(False)
 
-        self.auto_sync_button = QPushButton("Auto Sync")
+        self.auto_sync_button = QToolButton()
+        self.auto_sync_button.setText("Auto Sync")
+        self.auto_sync_button.setPopupMode(
+            QToolButton.ToolButtonPopupMode.InstantPopup
+        )
         self.auto_sync_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.auto_sync_button.clicked.connect(self.start_auto_sync)
         self.auto_sync_button.setEnabled(False)
         self.auto_sync_button.setToolTip(
             "Generate lyrics from audio, or auto-assign timestamps "
             "to existing lyrics"
         )
+
+        sync_menu = QMenu(self.auto_sync_button)
+        self._align_action = sync_menu.addAction(
+            "Align timestamps to existing lyrics"
+        )
+        self._generate_action = sync_menu.addAction(
+            "Regenerate lyrics from audio (overwrites wording)"
+        )
+        self._align_action.triggered.connect(
+            lambda: self.start_auto_sync("align")
+        )
+        self._generate_action.triggered.connect(
+            lambda: self.start_auto_sync("generate")
+        )
+        self.auto_sync_button.setMenu(sync_menu)
+        self._sync_mode = "generate"
 
         self.status_label = QLabel("")
         self.status_label.setStyleSheet("color: gray;")
@@ -266,6 +287,8 @@ class LyricsEditorPage(QWidget):
         has_lines = bool(self.current_lyrics.get("lines"))
         self.save_button.setEnabled(True)
         self.auto_sync_button.setEnabled(True)
+        self._align_action.setEnabled(has_lines)
+        self._generate_action.setEnabled(True)
         self.play_button.setEnabled(True)
         self.stop_button.setEnabled(True)
 
@@ -311,8 +334,10 @@ class LyricsEditorPage(QWidget):
         return self.line_list.currentRow()
 
     def _selected_line(self):
+        if self.current_lyrics is None:
+            return None
         idx = self._selected_line_index()
-        if idx < 0:
+        if idx < 0 or idx >= len(self.current_lyrics["lines"]):
             return None
         return self.current_lyrics["lines"][idx]
 
@@ -422,11 +447,34 @@ class LyricsEditorPage(QWidget):
 
     # -- auto sync ----------------------------------------------------
 
-    def start_auto_sync(self):
+    def start_auto_sync(self, mode="generate"):
 
         if not self.current_song:
             return
 
+        has_lyrics = bool(
+            self.current_lyrics and self.current_lyrics.get("lines")
+        )
+        if mode == "align" and not has_lyrics:
+            QMessageBox.information(
+                self,
+                "No Lyrics",
+                "This song has no lyrics to align. "
+                "Use 'Regenerate lyrics from audio' instead.",
+            )
+            return
+        if mode == "generate" and has_lyrics:
+            reply = QMessageBox.question(
+                self,
+                "Overwrite Lyrics?",
+                "This will replace the existing lyrics with "
+                "Whisper's transcription of the audio. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+
+        self._sync_mode = mode
         audio_path = Path(self.current_song["path"])
         if not audio_path.exists():
             QMessageBox.warning(
@@ -459,11 +507,7 @@ class LyricsEditorPage(QWidget):
             self.status_label.setText("Transcription returned no words")
             return
 
-        has_lyrics = bool(
-            self.current_lyrics and self.current_lyrics.get("lines")
-        )
-
-        if has_lyrics:
+        if self._sync_mode == "align":
             heard_words = [w for seg in segments for w in seg["words"]]
             lyrics = copy.deepcopy(self.current_lyrics)
             LyricsManager.align_times(lyrics, heard_words)
@@ -483,7 +527,7 @@ class LyricsEditorPage(QWidget):
         word_count = sum(
             len(line["words"]) for line in lyrics["lines"]
         )
-        if has_lyrics:
+        if self._sync_mode == "align":
             self.status_label.setText(
                 f"Auto-synced {word_count} words — review timestamps"
             )
