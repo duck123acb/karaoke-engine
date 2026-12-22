@@ -104,7 +104,7 @@ class SongEntry(QWidget):
         self.instrumental_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         menu = QMenu(self.instrumental_button)
-        yt_action = menu.addAction("Find Instrumental on YouTube…")
+        yt_action = menu.addAction("Find Instrumental on YouTube… (Recommended)")
         reduce_action = menu.addAction("Quick Vocal Reduction")
         yt_action.triggered.connect(
             lambda: self.youtube_instrumental_requested.emit(self.song)
