@@ -1,7 +1,25 @@
-One thing to keep in mind for later: if the karaoke player or lyrics editor is ever open on a song that gets deleted, they'll be holding a stale dict — the pages will need to handle a missing folder gracefully (e.g., load_song checks Path(song["path"]).exists()). Worth addressing when we build those pages out.
+DONE
+====
+[x] Stale song handling — editor and player check Path(song["path"]).exists() in load_song and warn instead of crashing
+[x] YouTube link import — "Import from YouTube" downloads audio, converts via ffmpeg, auto-generates lyrics via Whisper
+[x] Auto lyric generation + timestamps — Whisper transcription builds lyrics.json; Auto Sync aligns onto existing lyrics
+[x] Lyrics editor revamp — line list, per-word text + timestamp editing, audition playback
+[x] Karaoke player — instrumental playback with word-level lyric highlighting
+[x] Instrumental acquisition — "Find Instrumental on YouTube" (recommended) + Quick Vocal Reduction (ffmpeg, low quality)
+[x] Audio playback engine — miniaudio-based AudioPlayer with working seek/pause/volume (replaced pygame)
 
-miniaudio crashed once on startup with "illegal hardware instruction" after pygame was uninstalled (worked on retry). If it recurs, investigate — possibly a miniaudio/macOS backend issue.
+NOT DONE / PENDING
+==================
+[ ] Song class refactor — songs are still plain dicts; a dataclass would be cleaner (was bundled with YouTube item)
+[ ] Better navigation — currently everything returns to Library; no direct Editor ↔ Player jumps
+[ ] requirements.txt — deps grew a lot (PySide6, miniaudio, faster-whisper, av==16.1.0 pin!, yt-dlp, imageio-ffmpeg, certifi); venv can't be recreated without it
+[ ] README update — tech table still says Demucs; project structure outdated (home.py removed, new modules added)
+[ ] True ML vocal separation (Demucs/audio-separator) — blocked by hardware: torch/llvmlite/onnx-weekly won't build on this machine; revisit on newer hardware
+[ ] Instrumental timing drift — YouTube karaoke uploads may not match synced lyric timing; consider offset/nudge control in player if it becomes a problem
+[ ] Transcription progress % — currently just "Transcribing…" with no ETA
 
-Switch to inputing youtube links instead of local files, and possibly creating a Song class that stores data along with our current implementation.
-
-FFMPEG method lowkey doesnt work for now but its fine for now
+WATCH / KNOWN ISSUES
+====================
+[~] miniaudio crashed once with "illegal hardware instruction" on startup (worked on retry) — monitor, may be a macOS backend quirk
+[~] ffmpeg Quick Vocal Reduction — works but quality is poor on modern mixes; YouTube instrumental is the recommended path
+[~] av version pin — faster-whisper needs av==16.1.0 (av 19 breaks audio decoding); keep pinned in requirements.txt
