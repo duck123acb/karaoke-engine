@@ -13,11 +13,14 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QDialogButtonBox,
+    QComboBox,
 )
 
 from PySide6.QtCore import Signal, Qt
 
 from core.song_manager import SongManager
+from core import transcriber
+from core.transcriber import MODEL_CHOICES
 from gui.youtube_worker import (
     YoutubeImportWorker,
     YoutubeSearchWorker,
@@ -180,6 +183,24 @@ class LibraryPage(QWidget):
         buttons_row.addWidget(self.import_button)
         buttons_row.addWidget(self.youtube_button)
         buttons_row.addStretch()
+
+        model_label = QLabel("Whisper model:")
+        self.model_combo = QComboBox()
+        self.model_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.model_combo.setToolTip(
+            "Speech-to-text model for lyric generation. Larger models "
+            "are more accurate but slower; first use downloads the "
+            "model (~75MB–3GB)."
+        )
+        self.model_combo.addItems(MODEL_CHOICES)
+        current = transcriber.current_model()
+        if current not in MODEL_CHOICES:
+            self.model_combo.addItem(current)
+        self.model_combo.setCurrentText(current)
+        self.model_combo.currentTextChanged.connect(transcriber.set_model)
+
+        buttons_row.addWidget(model_label)
+        buttons_row.addWidget(self.model_combo)
 
         layout.addLayout(buttons_row)
 

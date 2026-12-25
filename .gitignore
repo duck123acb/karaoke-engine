@@ -47,6 +47,7 @@ htmlcov/
 
 # Application data
 data/songs/
+data/config.json
 
 # Temporary audio processing files
 temp/

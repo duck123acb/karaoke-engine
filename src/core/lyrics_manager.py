@@ -112,8 +112,14 @@ class LyricsManager:
         if not flat or not heard_words:
             return lyrics
 
-        heard_texts = [cls._normalize(w["text"]) for w in heard_words]
-        lyric_texts = [cls._normalize(w["text"]) for w in flat]
+        from core.transliterate import romanize
+
+        heard_texts = [
+            cls._normalize(romanize(w["text"])[0]) for w in heard_words
+        ]
+        lyric_texts = [
+            cls._normalize(romanize(w["text"])[0]) for w in flat
+        ]
 
         matcher = difflib.SequenceMatcher(
             None, lyric_texts, heard_texts, autojunk=False
@@ -159,10 +165,12 @@ class LyricsManager:
         """
         lines = []
         for segment in segments:
-            words = [
-                {"text": w["text"], "time": w["start"]}
-                for w in segment.get("words", [])
-            ]
+            words = []
+            for w in segment.get("words", []):
+                word = {"text": w["text"], "time": w["start"]}
+                if w.get("native") is not None:
+                    word["native"] = w["native"]
+                words.append(word)
             if words:
                 lines.append({"words": words})
         return {"lines": lines}

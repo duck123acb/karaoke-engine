@@ -9,6 +9,8 @@ DONE
 [x] Audio playback engine — miniaudio-based AudioPlayer with working seek/pause/volume (replaced pygame)
 [x] requirements.txt — generated via pip freeze with av==16.1.0 pin preserved
 [x] README update — rewritten: real structure, actual tech stack (miniaudio/whisper/yt-dlp/ffmpeg), accurate workflow
+[x] Whisper model picker — dropdown on library page (tiny/base/small/medium/large-v3), persisted to data/config.json; env vars still override defaults
+[x] Non-Latin lyric romanization — Devanagari/Indic via indic-transliteration (ITRANS), Cyrillic/Greek via transliterate pkg; original script kept in word["native"]; CJK/Thai/Arabic unsupported (left as-is)
 [x] Better navigation — Editor <-> Player cross-links; audio stops cleanly when switching pages
 [x] Instrumental timing drift — player has "Offset" spinbox (+/-10s) that shifts lyric timing to compensate
 [x] Progress indicators — yt-dlp download % in library status, transcription elapsed-seconds ticker in editor
@@ -16,9 +18,11 @@ DONE
 NOT DONE / PENDING
 ==================
 [ ] True ML vocal separation (Demucs/audio-separator) — blocked by hardware: torch/llvmlite/onnx-weekly won't build on this machine; revisit on newer hardware
+[~] Tested larger Whisper models on M1 Pro — transcriber.py now reads KARAOKE_WHISPER_MODEL/DEVICE/COMPUTE_TYPE env vars, defaults to medium on MPS (float16). Benchmarks on 8.5s clip: small 2.0s, medium 3.9s (~2x realtime). Still worth validating on real sung audio with instruments before committing
 
 WATCH / KNOWN ISSUES
 ====================
 [~] miniaudio crashed once with "illegal hardware instruction" on startup (worked on retry) — monitor, may be a macOS backend quirk
 [~] ffmpeg Quick Vocal Reduction — works but quality is poor on modern mixes; YouTube instrumental is the recommended path
+[~] faster-whisper MPS backend — unreliable on real music: float16 crashed with "IndexError: vector", int8 silently produced garbage lyrics (repeated "Настя"). CPU int8 medium transcribes ~4min song in ~55s on M1 Pro — fast enough, so CPU is now the default (MPS still selectable via KARAOKE_WHISPER_DEVICE=mps)
 [~] av version pin — faster-whisper needs av==16.1.0 (av 19 breaks audio decoding); keep pinned in requirements.txt
